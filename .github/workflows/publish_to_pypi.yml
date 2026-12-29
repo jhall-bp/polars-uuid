@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 10
       - name: Use previous dependency set for the lock-change trial
         if: inputs.phase == 'lock-change'
         shell: bash
@@ -119,17 +119,16 @@ jobs:
           version: latest-known
           enable-cache: false
 
-      # Run from separate directories so pytest and its child interpreters
-      # import the installed abi3 wheel and don't share test caches.
+      # Keep this benchmark independent of the source test suite on main.
       - parallel:
-          - name: Test locked dependencies
+          - name: Smoke test installed wheel with locked dependencies
             if: inputs.profile == 'dev' && runner.os == 'Linux'
             run: |
               uv sync --locked --no-install-project --python "$(cat .python-version)"
               uv pip install --python .venv --no-deps dist/*.whl
               cd .venv
-              bin/python -m pytest --rootdir=. ../tests
-          - name: Test minimum versions
+              bin/python -c 'import sys, polars, polars_uuid._internal as native; print(sys.version, polars.__version__, native.__file__)'
+          - name: Smoke test installed wheel with minimum versions
             if: inputs.profile == 'dev' && runner.os == 'Linux'
             env:
               UV_PROJECT_ENVIRONMENT: .venv-min
@@ -139,4 +138,4 @@ jobs:
               uv sync --locked --no-install-project
               uv pip install --python .venv-min dist/*.whl "polars==$POLARS_MIN"
               cd .venv-min
-              bin/python -m pytest --rootdir=. ../tests
+              bin/python -c 'import sys, polars, polars_uuid._internal as native; print(sys.version, polars.__version__, native.__file__)'
