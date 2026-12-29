@@ -1,5 +1,5 @@
 name: Wheel cache benchmark
-run-name: ${{ inputs.profile }} cache benchmark / ${{ inputs.runner || 'ubuntu-26.04' }} / ${{ inputs.phase || 'cold' }}
+run-name: ${{ inputs.profile }} ${{ inputs.target }} cache benchmark / ${{ inputs.runner || 'ubuntu-26.04' }} / ${{ inputs.phase || 'cold' }}
 
 on:
   workflow_dispatch:
@@ -8,6 +8,10 @@ on:
         type: choice
         options: [optimized, dev]
         default: optimized
+      target:
+        type: choice
+        options: [x86_64, aarch64]
+        default: x86_64
       runner:
         type: choice
         options: [ubuntu-26.04, macos-26, windows-latest, macos-26-intel]
@@ -71,14 +75,14 @@ jobs:
         if: matrix.provider == 'rust-cache'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: bench-${{ inputs.profile == 'dev' && 'dev-' || '' }}${{ runner.os }}-${{ runner.arch }}-x86_64
+          shared-key: bench-${{ inputs.profile == 'dev' && 'dev-' || '' }}${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}
           cache-bin: false
       - name: Build wheel
         if: matrix.provider != 'kache'
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           maturin-version: v1.16.0
-          target: ${{ runner.os == 'Windows' && 'x64' || 'x86_64' }}
+          target: ${{ runner.os == 'Windows' && 'x64' || inputs.target }}
           manylinux: ${{ runner.os == 'Linux' && inputs.profile == 'optimized' && 'auto' || '' }}
           args: ${{ inputs.profile == 'dev' && '--profile dev' || '--release' }} --locked --out dist
           sccache: ${{ matrix.provider == 'sccache' }}
@@ -88,27 +92,34 @@ jobs:
         uses: PyO3/maturin-action@60759237abfbc8128858ad50b348bec93afd40b3
         with:
           maturin-version: v1.16.0
-          target: ${{ runner.os == 'Windows' && 'x64' || 'x86_64' }}
+          target: ${{ runner.os == 'Windows' && 'x64' || inputs.target }}
           manylinux: ${{ runner.os == 'Linux' && inputs.profile == 'optimized' && 'auto' || '' }}
           args: ${{ inputs.profile == 'dev' && '--profile dev' || '--release' }} --locked --out dist
           cache: kache
           kache-version: v2.6.1
       - name: Verify wheel
+        env:
+          WHEEL_TARGET: ${{ inputs.target }}
         shell: bash
         run: |
           python - <<'PY'
           from pathlib import Path
-          import sys, zipfile, subprocess
+          import os, sys, zipfile, subprocess
           wheel, = Path("dist").glob("*.whl")
           print(wheel, wheel.stat().st_size)
           assert "cp313-abi3" in wheel.name
           with zipfile.ZipFile(wheel) as archive:
               assert archive.testzip() is None
               extension, = [n for n in archive.namelist() if n.startswith("polars_uuid/_internal.") and n.endswith((".so", ".pyd"))]
+              target = os.environ["WHEEL_TARGET"]
+              if sys.platform == "linux":
+                  assert wheel.name.endswith(f"_{target}.whl")
               if sys.platform == "darwin":
-                  assert "macosx_10_12_x86_64" in wheel.name
+                  arch = "arm64" if target == "aarch64" else "x86_64"
+                  tag = "macosx_11_0_arm64" if target == "aarch64" else "macosx_10_12_x86_64"
+                  assert tag in wheel.name
                   path = archive.extract(extension, "check")
-                  subprocess.run(["lipo", path, "-verify_arch", "x86_64"], check=True)
+                  subprocess.run(["lipo", path, "-verify_arch", arch], check=True)
                   subprocess.run(["otool", "-l", path], check=True)
                   subprocess.run(["lipo", "-archs", path], check=True)
           PY
