@@ -4,7 +4,7 @@ from pathlib import Path
 
 import polars as pl
 
-PLUGIN_PATH = Path(__file__).parent.joinpath("_internal.abi3.so").resolve(strict=True)
+PLUGIN_PATH = Path(__file__).parent.resolve()
 
 ARGS = pl.first()
 # A one-element input tied to the current frame/group prevents literal hoisting.
