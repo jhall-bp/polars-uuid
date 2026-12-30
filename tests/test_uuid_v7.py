@@ -1,4 +1,8 @@
+from __future__ import annotations
+
 import datetime
+import time
+from typing import TYPE_CHECKING
 
 import hypothesis.strategies as st
 import polars as pl
@@ -15,6 +19,10 @@ from polars_uuid import (
 )
 
 
+if TYPE_CHECKING:
+    from polars._typing import EngineType
+
+
 @given(st.floats(min_value=0, max_value=(2**48 - 1) / 1000))
 def test_uuid_v7(timestamp: float) -> None:
     df = pl.select(idx=pl.arange(100_000)).with_columns(
@@ -28,15 +36,29 @@ def test_uuid_v7(timestamp: float) -> None:
     assert df["uuid"].str.slice(0, 15).n_unique() == 1
 
 
-def test_uuid_v7_now() -> None:
-    df = pl.select(idx=pl.arange(100_000)).with_columns(uuid=uuid_v7_now())
+def test_uuid_v7_now(engine: EngineType) -> None:
+    before_ms = time.time_ns() // 1_000_000
+    df = (
+        pl.LazyFrame({"idx": range(100_000)})
+        .with_columns(uuid=uuid_v7_now())
+        .collect(engine=engine)
+    )
+    after_ms = time.time_ns() // 1_000_000
 
     assert df["uuid"].null_count() == 0
     assert df["uuid"].dtype == pl.String
     assert df["uuid"].is_unique().all()
-    assert df["uuid"].is_sorted()
-    assert df.select(is_uuid("uuid")).to_series().all()
-    assert df["uuid"].str.slice(0, 15).n_unique() > 1
+    assert (
+        df["uuid"]
+        .str.contains(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        )
+        .all()
+    )
+    timestamps = (
+        df["uuid"].str.slice(0, 13).str.replace_all("-", "").str.to_integer(base=16)
+    )
+    assert timestamps.is_between(before_ms, after_ms).all()
 
 
 def test_uuid_v7_extract_dt() -> None:
